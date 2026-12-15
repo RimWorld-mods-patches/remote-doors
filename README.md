@@ -5,6 +5,6 @@ traps that are armed only while their power is cut. The repository root is the m
 
 ## License
 
-[Apache License 2.0](LICENSE), Copyright 2026 Alexey Nikitin and Roman Golovin; redistributions keep the
+[Apache License 2.0](LICENSE), Copyright 2026 Aleksei Nikitin and Roman Golovin; redistributions keep the
 [NOTICE](NOTICE). The development skills in `.shared/rimworld-dev-skills` are vendored from
 rimworld-dev-skills and fall under that repository's license.
