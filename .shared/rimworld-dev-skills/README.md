@@ -1,7 +1,7 @@
 # Shared RimWorld development skills
 
 Authoritative workflows for `build-mod`, `run-rimworld-dev`,
-`use-rimapi-debug-actions`, and `version-bump`. No mod-specific project, save, event, or package IDs
+`use-rimapi`, and `version-bump`. No mod-specific project, save, event, or package IDs
 belong in these skills. Never embed a concrete username or home-directory path.
 
 ## Distribution
@@ -19,6 +19,34 @@ its build project, test projects, shipped DLL allowlist, reset save, active-mod
 order, and scenario-specific evidence. `scripts/dev-env.py --check` validates the
 configuration against its actual project and About metadata without launching,
 building, installing, or editing anything.
+
+## Setting up a consumer checkout
+
+`scripts/setup-dev.py` prepares the disposable live-test environment that
+`run-rimworld-dev` uses. It reports by default and changes things only with
+`--apply`: the `.runtime/` profile and its `ModsConfig.xml`, `dev-<packageId>`
+links in the game's `Mods/` folder, windowed/muted developer preferences,
+GitHub-release test mods downloaded into `.runtime/mods`, and finally the
+baseline save, created by launching the profile with `-quicktest` and saving
+through RIMAPI's waiting save (`POST /api/v1/game/save` with `wait_for_write`).
+A consumer names where each non-official baseline mod comes from:
+
+```json
+"mod_sources": {
+  "brrainz.harmony": {"workshop": "2009463077"},
+  "redeyedev.rimapi": {"github_release": "IlyaChichkov/RIMAPI", "tag": "v2.0.0"}
+}
+```
+
+`github_release` takes an optional `"tag"`; without it the latest non-prerelease
+is used, and the release must have exactly one `.zip` asset. Set `GITHUB_TOKEN`
+if the anonymous GitHub API rate limit is hit, and `RW_WORKSHOP_DIR` when the
+game is not inside a Steam library.
+
+The skills target RimWorld 1.7 with RIMAPI 2.0.0 alone, which lists, runs and
+saves through its own routes. Leave `tag` unset to select the latest stable
+release automatically. RimWorld 1.6 needs RIMAPI 1.12 plus the RIMAPI Debug
+Actions companion, from the skills at commit 92a7680.
 
 ## Maintainer workflow
 
@@ -46,10 +74,12 @@ be ported to the authoritative repository before synchronizing again.
 ## Validation
 
 ```sh
-python3 -m unittest discover -s skills/use-rimapi-debug-actions/scripts -p 'test_*.py'
+python3 -m unittest discover -s skills/use-rimapi/scripts -p 'test_*.py'
 python3 -m unittest discover -s skills/version-bump/scripts -p 'test_*.py'
 python3 -m unittest discover -s scripts -p 'test_*.py'
 ```
+
+The setup tests use a fake game folder, Workshop folder and release zip.
 
 The API tests use an ephemeral loopback HTTP server, not RimWorld; the version
 guard tests use disposable Git repositories. Consumer
@@ -70,3 +100,12 @@ pinned shared commit.
 | Unrelated skill replacement or feature-branch merging | Declined: outside this migration |
 | Publishing shared skills | Published to RimWorld-mods-patches/rimworld-dev-skills |
 | Pushing consumer mod repositories | Deferred until explicitly requested |
+
+## License
+
+MIT, see [LICENSE](LICENSE). The skills are vendored into both MIT and Apache-2.0
+mods, and each `.shared/rimworld-dev-skills` copy carries this LICENSE.
+
+The build-mod decompile helper uses ICSharpCode.Decompiler (MIT), restored from
+NuGet, not vendored. RimWorld and its assets belong to Ludeon Studios; this
+repository ships no game code or assets.
