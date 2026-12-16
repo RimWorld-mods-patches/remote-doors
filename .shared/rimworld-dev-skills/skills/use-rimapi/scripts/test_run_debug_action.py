@@ -1,4 +1,4 @@
-"""No game required: exercise discovery, single POST, and fresh log evidence."""
+"""No game required: exercise discovery, single POST, and fresh log evidence against a fake RIMAPI 2.0."""
 
 from contextlib import redirect_stderr
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -25,7 +25,9 @@ class RunnerTests(unittest.TestCase):
                            assembly="Fixture", is_runnable=True)
         self.actions = [self.action]
         self.posts = []
-        self.response = {"success": True}
+        self.response = {"success": True, "data": self.action}
+        self.post_status = 200
+        self.listing = None
         self.on_post = lambda: None
         fixture = self
 
@@ -33,9 +35,9 @@ class RunnerTests(unittest.TestCase):
             def log_message(self, *args):
                 pass
 
-            def reply(self, data):
-                encoded = json.dumps(data).encode()
-                self.send_response(200)
+            def reply(self, data, status=200):
+                encoded = data if isinstance(data, bytes) else json.dumps(data).encode()
+                self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(encoded)))
                 self.end_headers()
@@ -43,13 +45,14 @@ class RunnerTests(unittest.TestCase):
 
             def do_GET(self):
                 fixture.get_path = self.path
-                self.reply({"actions": fixture.actions})
+                self.reply(fixture.listing or {"success": True, "data": {
+                    "count": len(fixture.actions), "filter": "Generate test", "actions": fixture.actions}})
 
             def do_POST(self):
                 fixture.posts.append((self.path, self.headers,
                                       self.rfile.read(int(self.headers.get("Content-Length", 0)))))
                 fixture.on_post()
-                self.reply(fixture.response)
+                self.reply(fixture.response, fixture.post_status)
 
         self.server = ThreadingHTTPServer(("localhost", 0), Handler)
         self.thread = threading.Thread(target=lambda: self.server.serve_forever(poll_interval=0.01), daemon=True)
@@ -85,6 +88,8 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual("2", headers["Content-Length"])
         self.assertEqual("application/json", headers["Content-Type"])
         self.assertEqual("Generate test", parse_qs(urlsplit(self.get_path).query)["filter"][0])
+        self.assertEqual("/api/v1/dev/debug-actions", urlsplit(self.get_path).path)
+        self.assertEqual("/api/v1/dev/debug-actions/run", urlsplit(path).path)
 
     def test_missing_ambiguous_or_nonrunnable_never_posts(self):
         for actions in ([], [self.action, self.action], [dict(self.action, is_runnable=False)],
@@ -111,10 +116,39 @@ class RunnerTests(unittest.TestCase):
                 self.assertEqual([], self.posts)
 
     def test_api_failure_does_not_retry(self):
-        self.response = {"success": False, "error": "Fixture refused"}
+        self.response = {"success": False, "errors": ["Fixture refused"]}
         with self.assertRaisesRegex(runner.ActionError, "Fixture refused"):
             runner.invoke(self.args())
         self.assertEqual(1, len(self.posts))
+
+    def test_refusal_with_an_error_status_reports_rimapis_reason(self):
+        for status, code, reason in (
+                (400, "validation_error", "Request validation failed: debug action is not allowed in the current "
+                                          "game state (allowed: PlayingOnMap, or a DLC it needs is not active)"),
+                (404, "not_found", "Debug action not found: test+/=?&"),
+                (500, "internal_error", "Debug action failed: boom")):
+            with self.subTest(status=status):
+                self.posts.clear()
+                self.post_status = status
+                self.response = {"success": False, "error_code": code, "errors": [reason]}
+                with self.assertRaises(runner.ActionError) as caught:
+                    runner.invoke(self.args())
+                self.assertEqual("Invocation failed: HTTP %d %s: %s; no retry sent" % (status, code, reason),
+                                 str(caught.exception))
+                self.assertEqual(1, len(self.posts))
+
+    def test_error_status_without_json_leaves_the_outcome_uncertain(self):
+        self.post_status = 502
+        self.response = b"<html>Bad gateway</html>"
+        with self.assertRaisesRegex(runner.ActionError, "POST outcome uncertain.*502"):
+            runner.invoke(self.args())
+        self.assertEqual(1, len(self.posts))
+
+    def test_failed_discovery_reports_rimapis_reason_and_never_posts(self):
+        self.listing = {"success": False, "errors": ["Failed to list debug actions: x"]}
+        with self.assertRaisesRegex(runner.ActionError, "^Discovery failed: Failed to list debug actions: x$"):
+            runner.invoke(self.args())
+        self.assertEqual([], self.posts)
 
     def test_stale_completion_ignored_without_retry(self):
         with self.assertRaisesRegex(runner.ActionError, "No fresh completion"):

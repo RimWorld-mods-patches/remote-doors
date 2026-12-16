@@ -8,5 +8,9 @@
   "output_dlls": ["RemoteDoors.dll"],
   "baseline_save": "RemoteDoors-Disposable",
   "runtime_notes": ".rimworld-dev.md",
-  "baseline_mods": ["brrainz.harmony", "ludeon.rimworld", "RedEyeDev.RIMAPI", "romangr.rimapi.debugactions", "romangr.remotedoors"]
+  "baseline_mods": ["brrainz.harmony", "ludeon.rimworld", "RedEyeDev.RIMAPI", "romangr.remotedoors"],
+  "mod_sources": {
+    "brrainz.harmony": {"workshop": "2009463077"},
+    "RedEyeDev.RIMAPI": {"github_release": "IlyaChichkov/RIMAPI", "tag": "v2.0.0"}
+  }
 }
