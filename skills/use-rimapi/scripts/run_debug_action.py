@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import sys
 import time
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
@@ -75,6 +75,15 @@ class LogEvidence:
             time.sleep(min(0.1, max(0, deadline - time.monotonic())))
 
 
+def api_error(answer):
+    """RIMAPI's reason for a failed request: its status, error code and messages."""
+    errors = answer.get("errors")
+    reason = "; ".join(str(e) for e in errors if e) if isinstance(errors, list) else ""
+    head = " ".join(str(part) for part in ("HTTP " + str(answer["status"]) if "status" in answer else None,
+                                          answer.get("error_code")) if part)
+    return (head + ": " if head else "") + (reason or json.dumps(answer))
+
+
 def invoke(args):
     base = args.base_url.rstrip("/")
     parsed = urlsplit(base)
@@ -92,12 +101,21 @@ def invoke(args):
     opener = build_opener(ProxyHandler({}))
 
     def request(route, query, post=False):
-        url = base + "/api/v1/debug-actions/debug-actions" + route + "?" + urlencode(query)
+        url = base + "/api/v1/dev/debug-actions" + route + "?" + urlencode(query)
         req = Request(url, data=b"{}" if post else None,
                       headers={"Content-Type": "application/json"} if post else {})
         try:
-            with opener.open(req, timeout=args.request_timeout) as response:
-                data = json.load(response)
+            try:
+                with opener.open(req, timeout=args.request_timeout) as response:
+                    data = json.load(response)
+            except HTTPError as error:
+                # RIMAPI answers a refused or failed action with an error status and its reason as JSON.
+                try:
+                    data = json.load(error)
+                except ValueError:
+                    raise error from None
+                if isinstance(data, dict):
+                    data.setdefault("status", error.code)
         except (OSError, URLError, ValueError) as error:
             if post:
                 raise ActionError("POST outcome uncertain; no retry sent. Inspect logs before retrying: " + str(error)) from error
@@ -107,8 +125,11 @@ def invoke(args):
         return data
 
     discovered = request("", {"filter": args.name})
-    actions = discovered.get("actions")
-    if discovered.get("success") is False or not isinstance(actions, list) or not all(isinstance(a, dict) for a in actions):
+    if discovered.get("success") is not True:
+        raise ActionError("Discovery failed: " + api_error(discovered))
+    data = discovered.get("data")
+    actions = data.get("actions") if isinstance(data, dict) else None
+    if not isinstance(actions, list) or not all(isinstance(a, dict) for a in actions):
         raise ActionError("Invalid action discovery response")
     matches = [a for a in actions if a.get("name") == args.name
                and (args.category is None or a.get("category") == args.category)
@@ -121,7 +142,7 @@ def invoke(args):
     evidence = LogEvidence(args.log_file, args.wait_event, args.fail_event) if args.wait_event else None
     response = request("/run", {"id": action["id"]}, post=True)
     if response.get("success") is not True:
-        raise ActionError("Invocation failed: " + str(response.get("error", response)) + "; no retry sent")
+        raise ActionError("Invocation failed: " + api_error(response) + "; no retry sent")
     result = {"status": "invoked_only", "action": action}
     if evidence:
         result.update(status="completion_evidence_observed", evidence=evidence.wait(args.wait_timeout))

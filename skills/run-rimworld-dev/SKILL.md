@@ -23,13 +23,41 @@ another platform without adapting them to the verified executable.
 
 All mutable test state belongs under ignored `.runtime/`, never the user's normal
 profile. Do not copy normal user saves. The profile holds disposable `Config/`,
-`Saves/`, and mod data. If absent, explicitly create a developer quick-test colony
-with the configured baseline mod order, save the untouched reset point at
-`RW_BASELINE_SAVE`, then stop the game before testing. A clone contains the skills,
-not private runtime profiles/saves. Check instrumentation is installed and enabled
-in `Config/ModsConfig.xml`; a mod present in `Mods/` is not automatically active.
-RIMAPI and its companion are test instrumentation, not shipped mod dependencies.
-Optional-mod tests must restore the configured baseline order afterwards.
+`Saves/`, and mod data. A clone contains the skills, not private runtime
+profiles/saves. Prepare and check them with the setup helper:
+
+```sh
+python3 "$RW_REPO_ROOT/.shared/rimworld-dev-skills/scripts/setup-dev.py"          # report only
+python3 "$RW_REPO_ROOT/.shared/rimworld-dev-skills/scripts/setup-dev.py" --apply  # make changes
+```
+
+It reports the game, Docker, every `baseline_mods` entry, the profile's
+`ModsConfig.xml`/`Prefs.xml` and the baseline save. `--apply` writes the profile
+config from `baseline_mods` (lowercase IDs), ensures `Prefs.xml` starts the game
+windowed with every audio bus muted and developer mode on, links this checkout
+and missing Workshop items into the game's `Mods/` folder as `dev-<packageId>`,
+and downloads GitHub-release mods named in `mod_sources` into `.runtime/mods`. It
+reuses any installed copy of a test mod, repoints only a symlink of this mod that
+targets another checkout, and never replaces a real folder or edits the normal
+profile. Unsubscribed Workshop items are reported with their URL. Run it from the
+checkout you are testing; another worktree's run repoints the mod link to itself.
+Links in `Mods/` are visible to the normal profile too, but stay inactive unless
+enabled there. With Steam running, a linked Workshop item loads twice; launch the
+disposable profile without Steam, as below.
+
+When everything else is ready and the baseline save is absent, `--apply` creates
+it: it refuses while the disposable profile runs or any game answers on the
+RIMAPI port, removes the throwaway `autostart.rws`, launches the profile with
+`-quicktest` (a new Crashlanded colony on a random tile), saves it under the
+`baseline_save` name through RIMAPI's `POST /api/v1/game/save` with
+`wait_for_write` (RIMAPI 2.0.0), which answers once the file is written, checks the
+file in this profile, and stops the game it started. Without RIMAPI, create a
+developer quick-test colony by hand (main menu **Dev quicktest**), save it as the
+baseline name and stop the game before testing. A mod present in `Mods/`
+is not automatically active; the profile's `ModsConfig.xml` decides. RIMAPI is
+test instrumentation, not a shipped mod dependency.
+Optional-mod tests must restore the configured baseline order afterwards
+(`setup-dev.py --apply` resets it).
 
 Before building, resetting saves, editing configs, or relaunching, query the exact
 disposable process:
@@ -66,7 +94,8 @@ may belong to the user's normal game.
 
 ## Prefer the API
 
-The API starts after a colony loads, not at the main menu. Use `localhost` (the
+The API starts after a colony loads, not at the main menu. Use RIMAPI 2.0.0
+(RimWorld 1.7 only). Use `localhost` (the
 tested macOS listener is IPv6-backed) and bypass proxies. Discover version-specific
 routes with `GET /api/v1/dev/endpoints`:
 
@@ -78,7 +107,30 @@ curl --noproxy '*' --fail --silent --show-error --max-time 4 "$RW_RIMAPI_BASE/ap
 curl --noproxy '*' --fail --silent --show-error --max-time 4 "$RW_RIMAPI_BASE/api/v1/maps"
 ```
 
-Read [use-rimapi-debug-actions](../use-rimapi-debug-actions/SKILL.md) before invoking
+RIMAPI starts listening with a delay: a request sent right after the save loads,
+even after a consumer's game-loaded log marker, can be refused. That is normal
+startup, not a failure. Before the first action, poll the read-only state route
+until it answers with JSON `success: true` and `program_state` `Playing`:
+
+```sh
+for i in $(seq 1 36); do
+  curl --noproxy '*' --fail --silent --max-time 4 "$RW_RIMAPI_BASE/api/v1/game/state" |
+    grep -q '"program_state":"Playing"' && break
+  sleep 5
+done
+```
+
+Treat it as a failure only when the API still hasn't answered after this window
+(about 3 minutes), or stops answering mid-run. Then inspect the log and the
+process; don't invoke actions blindly.
+
+If every request fails at once (`Failed to connect ... after 0 ms`) even though
+the game is up, check whether it listens: `lsof -nP -iTCP:<port> -sTCP:LISTEN`.
+When it listens but the requests still fail, the agent's command sandbox is
+probably blocking local network access. Rerun the requests with network
+permission instead of restarting the game.
+
+Read [use-rimapi](../use-rimapi/SKILL.md) before invoking
 a debug action. Prefer its checked runner for supported methods; require fresh
 completion/failure evidence for queued generation. HTTP success proves invocation
 only. Backgrounding/locking can delay requests: foreground the verified test game
