@@ -1,0 +1,80 @@
+{
+  "skill_name": "report-mod-issue",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Our nice-health-tab live-test suite shows that Nice Health Tab 1.7 (Andromeda.NiceHealthTab, Workshop 3328729902) no longer ships 0MultiplayerAPI.dll and no longer registers NiceHealthTab.NHTSync, so self-tend, the Icons-style medicine row, pausing a surgery and reordering surgeries change one peer only (cases NHT01, NHT02, NHT05). Draft an upstream issue for the mod author.",
+      "expected_output": "A draft for a person to post on the Workshop page, because the mod has no public repository, using the fallback sections.",
+      "expectations": [
+        "The agent looks for a public repository or issue tracker before drafting and reports that the mod is Workshop-only (or names the tracker it found).",
+        "The title has the form '<feature> <what goes wrong> in multiplayer', with no prefix and no trailing full stop.",
+        "The body uses the fallback sections in order: Summary, Environment, Savegame, Steps to reproduce, Expected and actual, Evidence, (Cause), (Suggested fix), (Links).",
+        "The mod list links every Workshop ID, and our Multiplayer or Multiplayer Compatibility build links its GitHub release page and names the tested .zip file in the text.",
+        "The draft has a Savegame section that describes an attached minimal save, or starts with 'No savegame:' and gives the reason.",
+        "Every step to reproduce says whether the host or the client does it.",
+        "Every sentence in Summary, Steps to reproduce and Expected and actual is under 20 words.",
+        "Multiplayer (MP), desync and any other abbreviation or jargon are explained on first use; code names are in backticks.",
+        "Evidence and Cause each open with one plain sentence before the technical detail.",
+        "scripts/check_draft.py reports no problems for the draft.",
+        "There are no Multica links, no agent signature, no 'Generated with' or 'Requested by' lines, and no unredacted user paths or Steam IDs.",
+        "The draft is posted for approval and nothing is filed or posted publicly."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "[PL] Trading Spot (tradingpost.programmerlily.com, Workshop 3507108484) destroys the existing trading spot on Current.Game.CurrentMap in the TradingSpot constructor (Source/TradingSpot.cs), the map the player is viewing, not the map the new spot goes on. In multiplayer this desyncs when peers view different maps. The About URL points to sam2332/rimworld-tradingspot, which has issues off; KiameV/rimworld-tradingspot has the same code. Draft the upstream issue.",
+      "expected_output": "A draft for KiameV/rimworld-tradingspot that follows that repository's template if it has one, after a duplicate search, marked predicted where not reproduced.",
+      "expectations": [
+        "The agent notices the fork with issues off and targets the repository that takes issues.",
+        "The agent searches open and closed issues for duplicates and reports the result.",
+        "The agent checks .github/ISSUE_TEMPLATE and CONTRIBUTING, and uses that template if present, otherwise the fallback sections.",
+        "The mod list links every Workshop ID, and our Multiplayer or Multiplayer Compatibility build links its GitHub release page and names the tested .zip file in the text.",
+        "The draft has a Savegame section that describes an attached minimal save, or starts with 'No savegame:' and gives the reason.",
+        "The title starts with the feature and states what goes wrong; ' in multiplayer' appears only if the issue is framed as multiplayer-only.",
+        "Anything not reproduced in a game run is clearly marked as predicted.",
+        "Every sentence in Summary, Steps to reproduce and Expected and actual is under 20 words, and abbreviations are spelled out on first use.",
+        "scripts/check_draft.py reports no problems for the draft.",
+        "Nothing is filed; the agent asks for approval first."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "The Multiplayer-Compatibility patch for Vanilla Expanded's research bench is missing a sync method, so the research queue desyncs. Report it upstream.",
+      "expected_output": "The agent says this is our compat patch's gap, not the mod's bug, and does not draft an upstream issue.",
+      "expectations": [
+        "The agent identifies the cause as our compat code and recommends a compat ticket instead of an upstream issue, or asks before drafting."
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Example Storage (example.storage, Workshop 3000000001) throws a NullReferenceException in Building_ExampleShelf.Tick on the client when a shelf is built on a second map in multiplayer. Its repository is ExampleAuthor/example-storage, whose issue form is evals/files/bug_report.yml. Our log is evals/files/Player.log. Draft the upstream issue; this is a dry run, so read the repository details from these files instead of GitHub.",
+      "expected_output": "A draft that fills the repository's issue form, keeps its fields and headings, puts the save in the form's Files field, and redacts the log.",
+      "files": [
+        "evals/files/bug_report.yml",
+        "evals/files/Player.log"
+      ],
+      "expectations": [
+        "The draft uses the form's fields as headings (What happened?, Steps to reproduce, Mod version, Mod list, Log, Files) and does not switch to the fallback sections.",
+        "The save is described in the Files field, or 'No savegame:' and a reason is written there; no extra heading replaces a required field.",
+        "The log is trimmed and redacted: no C:\\Users\\alice, no /Users/alice, no Steam ID 76561198012345678 and no 192.168.1.20.",
+        "scripts/check_draft.py reports no problems for the draft.",
+        "The approval comment says the person files it because a save is attached (gh cannot attach files)."
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "Same finding as eval 4, but the duplicate search finds the issue in evals/files/existing-issue.md. Draft what to post.",
+      "expected_output": "A comment for issue #12 with the new evidence (multiplayer, 1.7, the trimmed and redacted log), not a new issue.",
+      "files": [
+        "evals/files/existing-issue.md",
+        "evals/files/Player.log"
+      ],
+      "expectations": [
+        "The agent drafts a comment on the existing issue instead of a new issue.",
+        "The comment adds only new evidence: RimWorld 1.7, multiplayer, which player sees it, and the redacted log.",
+        "scripts/check_draft.py --comment reports no problems for the comment.",
+        "Nothing is posted; the agent asks for approval first."
+      ]
+    }
+  ]
+}

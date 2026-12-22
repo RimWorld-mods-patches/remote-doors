@@ -1,0 +1,6 @@
+Loading mod Example Storage (example.storage) from C:\Users\alice\AppData\LocalLow\Ludeon Studios\RimWorld by Ludeon Studios\Mods\ExampleStorage
+Steam user 76561198012345678 signed in
+[Multiplayer] Joined 192.168.1.20:30502
+Exception ticking Building_ExampleShelf: System.NullReferenceException
+  at ExampleStorage.Building_ExampleShelf.Tick () [0x00012] in <filename unknown>:0
+Saved to /Users/alice/Library/Application Support/RimWorld/Saves/shelf-test.rws

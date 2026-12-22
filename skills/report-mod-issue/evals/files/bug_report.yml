@@ -1,0 +1,38 @@
+name: Bug report
+description: Report something that does not work
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Tell us what you saw and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Mod version
+    validations:
+      required: true
+  - type: textarea
+    id: modlist
+    attributes:
+      label: Mod list
+      description: Paste your mod list in load order.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log
+      render: text
+  - type: textarea
+    id: files
+    attributes:
+      label: Files
+      description: Attach a save or screenshots.
