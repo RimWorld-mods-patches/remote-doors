@@ -1,8 +1,11 @@
 # Shared RimWorld development skills
 
-Authoritative workflows for `build-mod`, `run-rimworld-dev`,
-`use-rimapi`, and `version-bump`. No mod-specific project, save, event, or package IDs
-belong in these skills. Never embed a concrete username or home-directory path.
+Authoritative workflows for `build-mod`, `run-rimworld-dev`, `use-rimapi`,
+`version-bump`, and `report-mod-issue`. No mod-specific project, save, event,
+or package IDs belong in these skills. Never embed a concrete username or
+home-directory path. The one exception is `report-mod-issue`'s `references/`
+and `evals/` folders: they hold a worked example from a real finding and test
+inputs, including made-up user paths that test redaction.
 
 ## Distribution
 
@@ -48,6 +51,16 @@ saves through its own routes. Leave `tag` unset to select the latest stable
 release automatically. RimWorld 1.6 needs RIMAPI 1.12 plus the RIMAPI Debug
 Actions companion, from the skills at commit 92a7680.
 
+## Multica workspace
+
+Import `report-mod-issue` into the Multica workspace from its GitHub folder
+URL on `main`, and attach it to every agent. After a change is merged to
+`main`, run `multica skill refresh <skill-id>` to pull it; the agent
+assignments stay.
+In a mod checkout, link it like the other skills:
+`.claude/skills/report-mod-issue` and `.agents/skills/report-mod-issue` both
+point to `../../.shared/rimworld-dev-skills/skills/report-mod-issue`.
+
 ## Maintainer workflow
 
 Edit, commit, and push skills to the shared repository, then update each clean mod from
@@ -76,6 +89,7 @@ be ported to the authoritative repository before synchronizing again.
 ```sh
 python3 -m unittest discover -s skills/use-rimapi/scripts -p 'test_*.py'
 python3 -m unittest discover -s skills/version-bump/scripts -p 'test_*.py'
+python3 -m unittest discover -s skills/report-mod-issue/scripts -p 'test_*.py'
 python3 -m unittest discover -s scripts -p 'test_*.py'
 ```
 
