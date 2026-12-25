@@ -9,7 +9,7 @@ points of everything around it.
 | Path | What it is |
 |---|---|
 | `Runner/` | The suite, registered in `RemoteDoorsSuites.cs` |
-| `TestMod/RemoteDoorsActions.cs` | The layout with battery, switch and conduits, enemies, breakdowns, the bullet, and the event log |
+| `TestMod/RemoteDoorsActions.cs` | The layout with battery, switch and conduits, enemies, a prisoner, breakdowns, the bullet, and the event log |
 | `TestMod/RunUntilActions.cs` | Runs the game until something happens and pauses it then, or gives up after a number of ticks; from Multiplayer Compatibility, which has no such limit |
 | `livetests.proj` | The harness pin (repository, version, commit) and this repo's settings |
 | `livetests-wrapper.targets` | The harness's wrapper, copied unchanged |
@@ -21,10 +21,11 @@ points of everything around it.
 |---|---|
 | `RD-join` | Host and join |
 | `RD01` | A door that gets power opens and stays open |
-| `RD02` | The power goes: the door closes within 16 ticks; with a colonist in the doorway, only after they left |
+| `RD02` | The power goes: the door closes within 16 ticks; with a colonist in the doorway, only after they left, and an animal pen behind it is enclosed again although the door is still open |
 | `RD03` | Without power a colonist opens the door by hand; "hold open" keeps it open until power came and went |
 | `RD04` | A client joins between the power cut and the door's closing: it closes as soon as without the join |
 | `RD05` | A powered door breaks down and closes |
+| `RD06` | A powered door is a free way through: an animal pen behind it counts as open, and a prisoner finds the way out and leaves the map. After the power cut the pen is enclosed and the prisoner stays |
 | `RI01` | An enemy walks over a powered IED; nothing explodes |
 | `RI02` | The same without power: it explodes and hurts the enemy |
 | `RI03` | The power goes while an enemy stands on an IED: it explodes only when the enemy steps on it again |

@@ -20,6 +20,12 @@ internal sealed class RemoteDoorsSuite(Peer hostPeer, Peer clientPeer, Cancellat
     // The door looks at its power every 15 ticks and closes on the next one.
     private const int CloseTicks = 16;
 
+    // The walk to the edge of the map took a prisoner 5000 ticks.
+    private const int EscapeTicks = 15000;
+
+    // How long a prisoner behind a closed door gets to find a way out. With the door open they must find it sooner.
+    private const int StayTicks = 2500;
+
     // The four types share one class and differ only in their definitions, so one stands for all. RI06 checks the definitions.
     private const string Trap = "RemoteIED_HighExplosive";
 
@@ -39,12 +45,15 @@ internal sealed class RemoteDoorsSuite(Peer hostPeer, Peer clientPeer, Cancellat
 
     private List<(string Id, string Name, Func<Task<JsonNode>> Run)> AllCases =>
     [
-        ("RD-join", "Host and direct join", () => Connect()),
+        // One clock for the map and the world, as Multiplayer hosts by default. With async time an escaping prisoner slows only
+        // the map to normal speed, and the world runs ahead of it.
+        ("RD-join", "Host and direct join", () => Connect(asyncTime: false)),
         ("RD01", "A door gets power; it opens and stays open", PowerOpensAsync),
         ("RD02", "Client has the switch turned off; the door closes, with a colonist in the doorway only after they left", PowerCutClosesAsync),
         ("RD03", "Without power a colonist opens the door and it closes; client's \"hold open\" lasts until power came and went", ManualDoorAsync),
         ("RD04", "Client joins between the power cut and the door's closing; the door closes as soon as without the join", JoinBeforeClosingAsync),
         ("RD05", "A powered door breaks down and closes", BreakdownAsync),
+        ("RD06", "An open powered door is a way out for a prisoner and opens an animal pen; after the power cut neither", WayOutAsync),
         ("RI01", "An enemy walks over a powered IED; nothing explodes", PoweredIsSafeAsync),
         ("RI02", "Client has the switch turned off; an enemy sets off the IED, with the same damage on both peers", ArmedExplodesAsync),
         ("RI03", "The power goes while an enemy stands on an IED; it explodes only when the enemy steps on it again", StandingEnemyAsync),
@@ -96,8 +105,9 @@ internal sealed class RemoteDoorsSuite(Peer hostPeer, Peer clientPeer, Cancellat
         var closed = await StateAsync();
         var delay = LastTick(closed, "door", "closed") - LastTick(closed, "door", "power off");
 
-        // The colonist holds the door open from the start, so wait until the door has seen its power.
-        await LayOutAsync(power: true, [Thing("door", "RemoteDoor")], walker: (0, 0));
+        // The colonist holds the door open from the start, so wait until the door has seen its power. The door is the only way
+        // into an animal pen, which shows whether it counts as a free way through: without power not even while it is open.
+        await LayOutAsync(power: true, [Thing("door", "RemoteDoor"), Thing("pen", "PenMarker", 2, 3)], walker: (0, 0), room: true);
         await RunUntilAsync("power", new JsonObject { ["thing"] = "door", ["on"] = true });
         await RunForAsync(30);
         var powered = await StateAsync();
@@ -109,9 +119,10 @@ internal sealed class RemoteDoorsSuite(Peer hostPeer, Peer clientPeer, Cancellat
         await RunUntilAsync("door", new JsonObject { ["thing"] = "door", ["open"] = false });
         var left = await StateAsync();
         return Check(delay is >= 0 and <= CloseTicks && Text(closed, "door").Contains(Manual)
-                && SawPower(powered) && DoorOpen(occupied) && Ticks(occupied, "door", "closed").Count == 0
+                && SawPower(powered) && !PenEnclosed(powered) && PenEnclosed(occupied)
+                && DoorOpen(occupied) && Ticks(occupied, "door", "closed").Count == 0
                 && LastTick(left, "door", "closed") > Tick(occupied) && !DoorOpen(left),
-            $"The door closed {delay} ticks after the power went, or while a colonist stood in it",
+            $"The door closed {delay} ticks after the power went, or while a colonist stood in it, or the pen was not open with power and enclosed without",
             ("closed", closed), ("powered", powered), ("occupied", occupied), ("left", left), ("delay", delay));
     }
 
@@ -198,6 +209,46 @@ internal sealed class RemoteDoorsSuite(Peer hostPeer, Peer clientPeer, Cancellat
         var delay = LastTick(after, "door", "closed") - Tick(broken);
         return Check(delay is >= 0 and <= CloseTicks && !DoorOpen(after) && Text(after, "door").Contains(Manual),
             $"The door closed {delay} ticks after it broke down, or opened again", ("broken", broken), ("after", after), ("delay", delay));
+    }
+
+    // The same prisoner stays while the door is closed and leaves once it is open, so nothing but the door kept them. Everything
+    // is looked at before the case fails, so that a failure says both what the prisoner did and what the pen was.
+    private async Task<JsonNode> WayOutAsync()
+    {
+        await LayOutAsync(power: true, [Thing("door", "RemoteDoor"), Thing("pen", "PenMarker", 2, 3)], room: true, prisoner: (0, 3));
+        await OpenedAsync();
+        await RunForAsync(60);
+        var open = await StateAsync();
+
+        await PressSwitchAsync();
+        await RunUntilAsync("power", new JsonObject { ["thing"] = "door", ["on"] = false });
+        // The worker stays at the switch. Otherwise they stroll about once they have nothing to do, also through the door.
+        await ChangeAsync("worker", "wait");
+        await RunUntilAsync("door", new JsonObject { ["thing"] = "door", ["open"] = false });
+        await ChangeAsync("prisoner", "think");
+        await RunForAsync(StayTicks);
+        var closed = await StateAsync();
+
+        await ChangeAsync("switch", "flick");
+        await OpenedAsync();
+        await RunForAsync(60);
+        var reopened = await StateAsync();
+        await RunUntilAsync("gone", new JsonObject { ["thing"] = "prisoner" }, limit: EscapeTicks, mayMiss: true);
+        var after = await StateAsync();
+
+        var stayed = Ticks(closed, "prisoner", "heads for the map's edge").Count == 0 && ShutIn(closed, "prisoner");
+        var opened = LastTick(after, "door", "opened");
+        var heads = Ticks(after, "prisoner", "heads for the map's edge").DefaultIfEmpty(int.MaxValue).First();
+        var escaped = heads >= opened && heads - opened < StayTicks && Ticks(after, "prisoner", "left the map").Count == 1;
+        var whole = new[] { "Wall", "RemoteDoor" }.All(t => (string?)after["site"]![t] == (string?)open["site"]![t]);
+        var pen = $"{Pen(open)} with power, {Pen(closed)} without, {Pen(reopened)} with power again";
+        return Check(DoorOpen(open) && !DoorOpen(closed) && DoorOpen(reopened) && stayed && escaped && whole
+                && !PenEnclosed(open) && PenEnclosed(closed) && !PenEnclosed(reopened),
+            $"The prisoner {(stayed ? "stayed" : "did not stay")} behind the closed door and {(escaped ? "escaped" : "did not escape")} "
+                + $"through the open one{(whole ? "" : ", with damage to the walls or the door")}; the pen was {pen}",
+            ("open", open), ("closed", closed), ("reopened", reopened), ("after", after),
+            ("ticks_to_find_the_way", heads == int.MaxValue ? -1 : heads - opened),
+            ("ticks_to_leave", escaped ? LastTick(after, "prisoner", "left the map") - opened : -1));
     }
 
     private async Task<JsonNode> PoweredIsSafeAsync()
@@ -311,7 +362,8 @@ internal sealed class RemoteDoorsSuite(Peer hostPeer, Peer clientPeer, Cancellat
         return new JsonObject { ["name"] = name, ["def"] = def, ["x"] = x, ["z"] = z };
     }
 
-    private async Task<JsonObject> LayOutAsync(bool power, JsonNode[] things, (int X, int Z)? walker = null, bool room = false)
+    private async Task<JsonObject> LayOutAsync(bool power, JsonNode[] things, (int X, int Z)? walker = null, bool room = false,
+        (int X, int Z)? prisoner = null)
     {
         await host.InvokeAsync("pause", ct);
         var layout = new JsonObject { ["power"] = power, ["things"] = new JsonArray(things), ["room"] = room };
@@ -320,7 +372,12 @@ internal sealed class RemoteDoorsSuite(Peer hostPeer, Peer clientPeer, Cancellat
             layout["walker"] = new JsonObject { ["x"] = x, ["z"] = z };
         }
 
-        since = (int)(await host.SnapshotAsync(ct))["game_tick"]!;
+        if (prisoner is var (px, pz))
+        {
+            layout["prisoner"] = new JsonObject { ["x"] = px, ["z"] = pz };
+        }
+
+        since = (int)(await host.SnapshotAsync(ct))["maps"]![0]!["ticks"]!;
         var laidOut = await host.RequestAsync("remote layout", "remote_layout", layout, ct);
         await StateAsync();
         return laidOut;
@@ -360,7 +417,8 @@ internal sealed class RemoteDoorsSuite(Peer hostPeer, Peer clientPeer, Cancellat
     // A condition that doesn't come within the limit of ticks fails the case, on a fast and on a slow computer alike. The
     // limit in seconds is only for a game that answers nothing: at 13 ticks per second, as seen on a slow computer, RD01's
     // 5000 ticks take 385 s.
-    private async Task RunUntilAsync(string until, JsonObject with, int limit = WaitTicks, int timeoutSeconds = 600, string speed = "Ultrafast")
+    private async Task RunUntilAsync(string until, JsonObject with, int limit = WaitTicks, int timeoutSeconds = 600, string speed = "Ultrafast",
+        bool mayMiss = false)
     {
         with["until"] = until;
         with["speed"] = speed;
@@ -380,7 +438,7 @@ internal sealed class RemoteDoorsSuite(Peer hostPeer, Peer clientPeer, Cancellat
         }
 
         await WaitPair(p => p.All(MultiplayerAcceptance.Paused));
-        if (!(bool)stopped["reached"]!)
+        if (!(bool)stopped["reached"]! && !(mayMiss && !(bool)stopped["stalled"]!))
         {
             var why = (bool)stopped["stalled"]! ? "The game stood still for 30 s in this wait" : $"This did not happen within {limit} ticks";
             throw new CaseFailure($"{why}: {with.ToJsonString()}", await StateAsync());
@@ -391,9 +449,7 @@ internal sealed class RemoteDoorsSuite(Peer hostPeer, Peer clientPeer, Cancellat
     private async Task<JsonObject> StateAsync()
     {
         var report = (await WaitState(new JsonObject { ["remote"] = since }))[0];
-        var state = report["remote"]!.DeepClone().AsObject();
-        state["tick"] = (int)report["tick"]!;
-        return state;
+        return report["remote"]!.DeepClone().AsObject();
     }
 
     private static int Tick(JsonObject state) => (int)state["tick"]!;
@@ -418,6 +474,12 @@ internal sealed class RemoteDoorsSuite(Peer hostPeer, Peer clientPeer, Cancellat
 
     // Empty for a thing that is gone, such as an IED that exploded.
     private static string Text(JsonObject state, string thing) => (string?)state["things"]![thing]?["text"] ?? "";
+
+    private static bool ShutIn(JsonObject state, string pawn) => state["things"]![pawn] is { } p && (bool)p["shut_in"]!;
+
+    private static bool PenEnclosed(JsonObject state) => (bool)state["things"]!["pen"]!["enclosed"]!;
+
+    private static string Pen(JsonObject state) => PenEnclosed(state) ? "enclosed" : "open";
 
     private static bool Hurt(JsonObject state, string pawn) =>
         state["things"]![pawn] is not { } p || (bool)p["dead"]! || (double)p["health"]! < 1;

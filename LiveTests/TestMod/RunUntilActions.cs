@@ -11,7 +11,7 @@ namespace LiveTests;
 
 // Stops the game while something is still going on. The runner's own pause comes a request after the one that saw the
 // condition, and on a slow connection a drive or a flight is over by then. From Multiplayer Compatibility's test mod, which
-// does not have the limit in ticks and the check for a game that stands still.
+// does not have the limit in ticks, counted on the map's clock, and the check for a game that stands still.
 public static partial class Actions
 {
     /// <summary>
@@ -38,8 +38,8 @@ public static partial class Actions
             postfix: new HarmonyMethod(typeof(Actions), nameof(StopOnceReached)));
         StopConditions["ticks"] = request =>
         {
-            var end = Find.TickManager.TicksGame + Int(request, "count", 0);
-            return () => Find.TickManager.TicksGame >= end;
+            var end = MapTicks + Int(request, "count", 0);
+            return () => MapTicks >= end;
         };
     }
 
@@ -67,7 +67,7 @@ public static partial class Actions
             "\"speed\" is Normal, Fast, Superfast or Ultrafast");
         var limit = Int(request, "limit", 0);
         Require(limit > 0, "\"limit\" is the number of ticks after which the game stops waiting");
-        lastTick = Find.TickManager.TicksGame;
+        lastTick = MapTicks;
         lastTickTime = Time.realtimeSinceStartup;
         stopLimit = lastTick + limit;
         stopWhen = StopConditions[stopReason](request.Clone());
@@ -81,7 +81,7 @@ public static partial class Actions
             return;
         }
 
-        var tick = Find.TickManager.TicksGame;
+        var tick = MapTicks;
         if (tick != lastTick)
         {
             lastTick = tick;
@@ -112,6 +112,6 @@ public static partial class Actions
     private static void StopNow(bool reached, bool stalled = false)
     {
         SetSpeed(TimeSpeed.Paused);
-        Emit("run_stopped", new { until = stopReason, reached, stalled, tick = Find.TickManager.TicksGame });
+        Emit("run_stopped", new { until = stopReason, reached, stalled, tick = MapTicks });
     }
 }

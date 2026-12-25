@@ -50,6 +50,10 @@ public static partial class Actions
             prefix: new HarmonyMethod(typeof(Actions), nameof(LogStep)));
         GuiHarmony.Patch(AccessTools.Method(typeof(CompExplosive), "Detonate"),
             prefix: new HarmonyMethod(typeof(Actions), nameof(LogExplosion)));
+        GuiHarmony.Patch(AccessTools.Method(typeof(Pawn_JobTracker), nameof(Pawn_JobTracker.StartJob)),
+            prefix: new HarmonyMethod(typeof(Actions), nameof(LogEscape)));
+        GuiHarmony.Patch(AccessTools.Method(typeof(Pawn), nameof(Pawn.ExitMap)),
+            prefix: new HarmonyMethod(typeof(Actions), nameof(LogExit)));
     }
 
     private static void RegisterRemoteWaits()
@@ -68,8 +72,8 @@ public static partial class Actions
         {
             // The tick is worked out here, as a slow computer runs several in one frame and could pass it every time.
             var wait = GenMath.PositiveMod(LooksIn(NamedThing(Str(request, "thing"))) - Int(request, "count", 0), DoorRefresh);
-            var end = Find.TickManager.TicksGame + wait;
-            return () => Find.TickManager.TicksGame >= end;
+            var end = MapTicks + wait;
+            return () => MapTicks >= end;
         };
         StopConditions["gone"] = request =>
         {
@@ -91,8 +95,12 @@ public static partial class Actions
 
     private static IntVec3 Center => RemoteMap.Center;
 
+    // The map's own clock. With async time the world's runs ahead of it while something slows the map to normal speed, such
+    // as an escaping prisoner, and between the map's ticks the game shows the world's.
+    private static int MapTicks => RemoteMap.AsyncTime().mapTicks;
+
     // Ticks until the door looks at its power again, 1 to 15.
-    private static int LooksIn(Thing door) => DoorRefresh - GenMath.PositiveMod(door.HashOffsetTicks(), DoorRefresh);
+    private static int LooksIn(Thing door) => DoorRefresh - GenMath.PositiveMod(MapTicks + door.thingIDNumber.HashOffset(), DoorRefresh);
 
     private static bool Powered(Thing thing) => thing.TryGetComp<CompPowerTrader>()?.PowerOn ?? false;
 
@@ -105,7 +113,8 @@ public static partial class Actions
     /// Clears the site, takes every other pawn off the map and builds a full battery, a switch called "switch" and a
     /// conduit from it to the site's centre. "power" is whether the switch is on. "things" lists what hangs on it: "name",
     /// "def", "x", "z"; more than 6 cells from the conduit a thing has no power. "room" puts walls around the cells north
-    /// of the centre, which leaves the centre as the only way in. "walker" is the cell of a colonist who waits there. For example
+    /// of the centre, which leaves the centre as the only way in. "walker" is the cell of a colonist who waits there, and
+    /// "prisoner" that of a prisoner, who waits until "think" of <see cref="ChangeThingRequest"/>. For example
     /// {"power": true, "things": [{"name": "door", "def": "RemoteDoor", "x": 0, "z": 0}], "walker": {"x": 0, "z": 3}}.
     /// </summary>
     [DebugAction(Category, "Live: remote layout", allowedGameStates = AllowedGameStates.PlayingOnMap)]
@@ -129,6 +138,11 @@ public static partial class Actions
         if (layout.TryGetProperty("walker", out var walker))
         {
             SpawnColonist("walker", Offset(walker, ""));
+        }
+
+        if (layout.TryGetProperty("prisoner", out var prisoner))
+        {
+            SpawnPrisoner("prisoner", Offset(prisoner, ""));
         }
 
         foreach (var pawn in earlier)
@@ -244,6 +258,29 @@ public static partial class Actions
         }
     }
 
+    // Without a prisoner's bed the room is no prison cell, so there is no prison break, which comes by chance.
+    private static void SpawnPrisoner(string name, IntVec3 offset)
+    {
+        var kind = PawnKindDefOf.Pirate;
+        // Healthy enough for the long walk to the map's edge.
+        var pawn = PawnGenerator.GeneratePawn(new PawnGenerationRequest(kind,
+            Find.FactionManager.FirstFactionOfDef(kind.defaultFactionDef ?? FactionDefOf.Pirate),
+            validatorPostGear: p => !p.Downed && p.health.capacities.GetLevel(PawnCapacityDefOf.Moving) >= 0.9f));
+        Require(!pawn.Downed && pawn.health.capacities.GetLevel(PawnCapacityDefOf.Moving) >= 0.9f, "The prisoner can't walk well");
+        // A new prisoner drops what they carry, and an item in the doorway would hold the door open.
+        pawn.equipment?.DestroyAllEquipment();
+        pawn.inventory.DestroyAll();
+        GenSpawn.Spawn(pawn, Center + offset, RemoteMap);
+        pawn.guest.SetGuestStatus(Faction.OfPlayer, GuestStatus.Prisoner);
+        Require(pawn.IsPrisonerOfColony && pawn.guest.PrisonerIsSecure, "The prisoner is not a secure prisoner of the colony");
+        Named.ids[name] = pawn.thingIDNumber;
+        pawn.needs.food.CurLevel = pawn.needs.food.MaxLevel;
+        pawn.needs.rest.CurLevel = pawn.needs.rest.MaxLevel;
+        // A mental break would also keep them from escaping.
+        pawn.needs.mood.CurLevel = pawn.needs.mood.MaxLevel;
+        pawn.jobs.StartJob(LongWait(), JobCondition.InterruptForced);
+    }
+
     private static Job LongWait()
     {
         var job = JobMaker.MakeJob(JobDefOf.Wait);
@@ -295,7 +332,8 @@ public static partial class Actions
     /// <summary>
     /// Changes the thing "thing" on every peer at once: "do" is "flick" for a switch, without a colonist, "break down",
     /// "cut", which removes the conduits it could connect to, so that it loses its power in the same moment, also in a paused
-    /// game, or "shoot", which fires a revolver's bullet at it from 6 cells away.
+    /// game, "shoot", which fires a revolver's bullet at it from 6 cells away, or for a pawn "wait", which makes it
+    /// stay where it is, or "think", which ends its job, so that the game itself decides what it does from then on.
     /// </summary>
     [DebugAction(Category, "Live: change thing", allowedGameStates = AllowedGameStates.PlayingOnMap)]
     public static void ChangeThingRequest()
@@ -330,6 +368,12 @@ public static partial class Actions
             case "shoot":
                 var bullet = (Projectile)GenSpawn.Spawn(DefDatabase<ThingDef>.GetNamed("Bullet_Revolver"), thing.Position + new IntVec3(6, 0, 0), thing.Map);
                 bullet.Launch(NamedThing(Worker), thing, thing, ProjectileHitFlags.IntendedTarget);
+                break;
+            case "wait":
+                ((Pawn)thing).jobs.StartJob(LongWait(), JobCondition.InterruptForced);
+                break;
+            case "think":
+                ((Pawn)thing).jobs.EndCurrentJob(JobCondition.InterruptForced);
                 break;
             default:
                 throw new InvalidOperationException($"Unknown change {change}");
@@ -368,7 +412,7 @@ public static partial class Actions
     {
         if (Current.ProgramState == ProgramState.Playing && Named?.ids.FirstOrDefault(p => p.Value == thing.thingIDNumber).Key is { } name)
         {
-            remoteEvents.Add((Find.TickManager.TicksGame, name, what));
+            remoteEvents.Add((MapTicks, name, what));
         }
     }
 
@@ -388,6 +432,16 @@ public static partial class Actions
 
     private static void LogExplosion(CompExplosive __instance) => LogRemote(__instance.parent, "exploded");
 
+    private static void LogEscape(Pawn ___pawn, Job newJob)
+    {
+        if (newJob.exitMapOnArrival)
+        {
+            LogRemote(___pawn, "heads for the map's edge");
+        }
+    }
+
+    private static void LogExit(Pawn __instance) => LogRemote(__instance, "left the map");
+
     // The number is the first tick whose events count: a client that joined later has none from before.
     private static object RemoteState(JsonElement since)
     {
@@ -398,6 +452,7 @@ public static partial class Actions
             .Where(t => t.def.category is ThingCategory.Building or ThingCategory.Item or ThingCategory.Filth).ToList();
         return new
         {
+            tick = MapTicks,
             events = remoteEvents.Where(e => e.Tick >= since.GetInt32()).Select(e => $"{e.Tick} {e.Thing} {e.What}").ToArray(),
             things = Named.ids.Keys.OrderBy(n => n, StringComparer.Ordinal).ToDictionary(n => n, n => OneRemoteState(NamedThing(n))),
             site = things.GroupBy(t => t.def.defName).OrderBy(g => g.Key, StringComparer.Ordinal)
@@ -414,19 +469,22 @@ public static partial class Actions
                 cell = pawn.Spawned ? (pawn.Position - Center).ToString() : null,
                 dead = pawn.Dead,
                 health = Math.Round(pawn.health.summaryHealth.SummaryHealthPercent, 3),
+                // In a room, and not outside, which reaches the edge of the map.
+                shut_in = pawn.Spawned && !pawn.GetRoom().TouchesMapEdge,
             },
             Building_Door door => new
             {
                 open = door.Open,
                 hold_open = door.HoldOpen,
                 power = Powered(door),
-                // Whether animals and prisoners take the way through it.
                 free_passage = door.FreePassage,
                 // What the door saw when it last looked.
                 saw_power = (bool)AccessTools.Field(door.GetType(), "wasPowered").GetValue(door),
                 looks_in = LooksIn(door),
                 text = door.GetInspectString(),
             },
+            // Not its text, which counts the food in the pen, at a tick that depends on when this peer last looked.
+            { Spawned: true } when thing.TryGetComp<CompAnimalPenMarker>() is { } marker => new { enclosed = marker.PenState.Enclosed },
             { Spawned: true } => new { power = Powered(thing), hit_points = thing.HitPoints, text = thing.GetInspectString() },
             _ => null,
         };
