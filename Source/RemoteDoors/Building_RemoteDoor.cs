@@ -37,8 +37,9 @@ namespace RemoteDoors
 
             // A loaded door keeps the wasPowered it was saved with. Resampling it here would lose
             // a power drop that happened between the last refresh and the save, so the door
-            // would coast shut later than it does in the game that saved it - a desync in
-            // Multiplayer, where joiners load the host's save while the host keeps running.
+            // would coast shut later than without the save. In Multiplayer everyone loads the
+            // save when a player joins, also the host. On a standalone server players who stay
+            // in the game don't, and the door closing later for some would be a desync.
             if (!respawningAfterLoad)
             {
                 wasPowered = Powered;
@@ -74,7 +75,8 @@ namespace RemoteDoors
                 holdOpenInt = false;
 
                 // Renew the close budget with more time than elapses before the next renewal,
-                // so the countdown never reaches zero and FreePassage stays true.
+                // so the countdown never reaches zero. FreePassage stays false all the same: vanilla
+                // counts a door that would close within about 110 ticks as closing soon.
                 DoorOpen(RefreshInterval * 3);
             }
             else if (wasPowered)
