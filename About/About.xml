@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ModMetaData>
-  <packageId>romangr.remotedoors</packageId>
+  <packageId>rimops.remotedoors</packageId>
   <name>Remote Doors</name>
   <author>Aleksei Nikitin, Roman Golovin</author>
   <modVersion>1.2.1</modVersion>

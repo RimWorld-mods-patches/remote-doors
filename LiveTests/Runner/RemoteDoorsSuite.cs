@@ -33,7 +33,7 @@ internal sealed class RemoteDoorsSuite(Peer hostPeer, Peer clientPeer, Cancellat
 
     public static readonly SuiteDefinition Definition = Define("remote-doors",
         "Remote doors and remote IEDs with and without power, on a host and a client",
-        [new("romangr.remotedoors", "Remote Doors", "https://github.com/RimWorld-mods-patches/remote-doors")],
+        [new("rimops.remotedoors", "Remote Doors", "https://github.com/RimWorld-mods-patches/remote-doors")],
         (h, c, ct) => new RemoteDoorsSuite(h, c, ct));
 
     private List<CaseResult>? cases;

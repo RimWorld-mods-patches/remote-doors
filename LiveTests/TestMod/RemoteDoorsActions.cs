@@ -194,7 +194,7 @@ public static partial class Actions
     // Which build the game loaded: the DLL in the folder of the running mod.
     private static string RemoteDoorsSha1()
     {
-        var mod = LoadedModManager.RunningModsListForReading.Single(m => m.PackageIdPlayerFacing == "romangr.remotedoors");
+        var mod = LoadedModManager.RunningModsListForReading.Single(m => m.PackageIdPlayerFacing == "rimops.remotedoors");
         var dll = Directory.GetFiles(mod.RootDir, "RemoteDoors.dll", SearchOption.AllDirectories).Single();
         using var sha1 = SHA1.Create();
         return BitConverter.ToString(sha1.ComputeHash(File.ReadAllBytes(dll))).Replace("-", "").ToLowerInvariant();
