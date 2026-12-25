@@ -1,0 +1,211 @@
+# Build and package the mod. Called by pr-check.yml, release-main.yml
+# and release.yml so that every channel runs the same checks.
+
+name: Build
+
+on:
+  workflow_call:
+    inputs:
+      channel:
+        description: "'pr' (unstamped), 'main' (rolling stamp) or 'release' (tag must match the version)"
+        type: string
+        required: true
+    outputs:
+      artifact:
+        description: Name of the uploaded zip artifact
+        value: ${{ jobs.package.outputs.artifact }}
+      zip:
+        description: File name of the mod zip inside that artifact
+        value: ${{ jobs.package.outputs.zip }}
+      mod_version:
+        description: modVersion written into the packaged About.xml
+        value: ${{ jobs.package.outputs.mod_version }}
+
+env:
+  PROJECT_PATH: Source/RemoteDoors/RemoteDoors.csproj
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }}, pinned SDK)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+      fail-fast: false
+    defaults:
+      run:
+        shell: bash
+    steps:
+
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Set up .NET (pinned)
+      uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+      with:
+        global-json-file: global.json
+        cache: true
+        cache-dependency-path: '**/*.csproj'
+
+    - name: Display SDK version
+      run: dotnet --version
+
+    - name: Restore dependencies
+      run: dotnet restore ${{ env.PROJECT_PATH }}
+
+    - name: Build debug
+      run: dotnet build ${{ env.PROJECT_PATH }} --configuration Debug --no-restore
+
+    - name: Build release
+      run: dotnet build ${{ env.PROJECT_PATH }} --configuration Release --no-restore
+
+  format-check:
+    name: Code formatting (non-blocking)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Set up .NET
+      uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+      with:
+        global-json-file: global.json
+        cache: true
+        cache-dependency-path: '**/*.csproj'
+
+    - name: Restore dependencies
+      run: dotnet restore ${{ env.PROJECT_PATH }}
+
+    # continue-on-error reports formatting issues in the log without blocking
+    # until a formatting baseline is agreed.
+    - name: Check code formatting
+      continue-on-error: true
+      run: dotnet format ${{ env.PROJECT_PATH }} --verify-no-changes --no-restore
+
+  package:
+    name: Package mod
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      artifact: ${{ steps.stamp.outputs.artifact }}
+      zip: ${{ steps.stamp.outputs.zip }}
+      mod_version: ${{ steps.stamp.outputs.mod_version }}
+    steps:
+
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    # About.xml and the project must agree (see the shared version-bump
+    # skill); a release tag must name that version.
+    - name: Compute version stamp
+      id: stamp
+      env:
+        CHANNEL: ${{ inputs.channel }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        REF_TYPE: ${{ github.ref_type }}
+        REF_NAME: ${{ github.ref_name }}
+      run: |
+        set -euo pipefail
+        VERSION=$(grep -Po '(?<=<modVersion>)[^<]+' About/About.xml)
+        PROJECT_VERSION=$(grep -Po '(?<=<Version>)[^<]+' "$PROJECT_PATH")
+        if [ "$VERSION" != "$PROJECT_VERSION" ]; then
+          echo "::error::About.xml modVersion ($VERSION) and project Version ($PROJECT_VERSION) disagree"
+          exit 1
+        fi
+        SHORT_SHA=$(git rev-parse --short HEAD)
+        case "$CHANNEL" in
+          pr)
+            MOD_VERSION="$VERSION"
+            ARTIFACT="RemoteDoors-pr${PR_NUMBER}-${SHORT_SHA}" ;;
+          main)
+            MOD_VERSION="${VERSION}-main.$(date -u +%Y%m%d)+${SHORT_SHA}"
+            ARTIFACT="RemoteDoors-${MOD_VERSION}" ;;
+          release)
+            if [ "$REF_TYPE" != "tag" ] || [ "$REF_NAME" != "v${VERSION}" ]; then
+              echo "::error::Release ref '$REF_NAME' must be the tag v${VERSION}"
+              exit 1
+            fi
+            MOD_VERSION="$VERSION"
+            ARTIFACT="RemoteDoors-${VERSION}" ;;
+          *)
+            echo "::error::Unknown channel '$CHANNEL'"
+            exit 1 ;;
+        esac
+        {
+          echo "version=${VERSION}"
+          echo "mod_version=${MOD_VERSION}"
+          echo "artifact=${ARTIFACT}"
+          echo "zip=${ARTIFACT}.zip"
+        } >> "$GITHUB_OUTPUT"
+        echo "modVersion: ${MOD_VERSION}"
+
+    - name: Set up .NET
+      uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+      with:
+        global-json-file: global.json
+        cache: true
+        cache-dependency-path: '**/*.csproj'
+
+    # The project writes RemoteDoors.dll into 1.6/Assemblies/, which RimWorld 1.7
+    # loads too (see LoadFolders.xml).
+    - name: Build mod (Release)
+      run: dotnet build ${{ env.PROJECT_PATH }} --configuration Release
+
+    - name: Verify shipped assemblies
+      run: |
+        set -euo pipefail
+        ACTUAL=$(cd 1.6/Assemblies && ls -A)
+        if [ "$ACTUAL" != "RemoteDoors.dll" ]; then
+          echo "::error::1.6/Assemblies must contain only RemoteDoors.dll, found: $ACTUAL"
+          exit 1
+        fi
+
+    - name: Stamp About.xml
+      if: inputs.channel == 'main'
+      run: |
+        set -euo pipefail
+        sed -i "s/<name>\(.*\)<\/name>\$/<name>\1 [Main]<\/name>/" About/About.xml
+        sed -i "s/<modVersion>.*<\/modVersion>/<modVersion>${{ steps.stamp.outputs.mod_version }}<\/modVersion>/" About/About.xml
+        grep -E '<name>|<modVersion>' About/About.xml
+
+    - name: Package mod files
+      run: |
+        set -euo pipefail
+        mkdir -p artifacts/mod/RemoteDoors
+        cp -R 1.6 About Languages LoadFolders.xml LICENSE NOTICE artifacts/mod/RemoteDoors/
+        (cd artifacts/mod && zip -r "../${{ steps.stamp.outputs.zip }}" RemoteDoors/)
+        ls -la "artifacts/${{ steps.stamp.outputs.zip }}"
+
+    # upload-artifact strips exactly the given "path" and keeps everything
+    # below it, so pointing at the parent of RemoteDoors/ makes it the
+    # artifact's root.
+    - name: Upload mod artifact
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: ${{ steps.stamp.outputs.artifact }}
+        path: artifacts/mod/
+        retention-days: 7
+        if-no-files-found: error
+
+    - name: Upload release zip
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: ${{ steps.stamp.outputs.artifact }}-zip
+        path: artifacts/${{ steps.stamp.outputs.zip }}
+        retention-days: 7
+        if-no-files-found: error
