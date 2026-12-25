@@ -20,28 +20,34 @@ namespace RemoteDoors
         /// <summary>Ticks between renewals of the hold while powered.</summary>
         private const int RefreshInterval = 15;
 
-        private CompPowerTrader power;
         private bool wasPowered;
 
-        private bool Powered => power != null && power.PowerOn;
+        /// <summary>
+        /// Whether the door counts as a free way through: escaping prisoners look for one, an animal
+        /// pen with one isn't enclosed, and routes add no time to open it. Vanilla says no for a door
+        /// that would close within about 110 ticks, which is always so here, as the hold is renewed
+        /// for less than that. While there is power the door doesn't close, like one on hold-open.
+        /// Building_Door.Tick clears the reachability cache when this changes, also when power goes.
+        /// </summary>
+        public override bool FreePassage => (Open && DoorPowerOn) || base.FreePassage;
 
         public override void SpawnSetup(Map map, bool respawningAfterLoad)
         {
             base.SpawnSetup(map, respawningAfterLoad);
 
-            power = this.TryGetComp<CompPowerTrader>();
-            if (power == null)
+            if (powerComp == null)
             {
                 Log.Error($"[RemoteDoors] {def.defName} uses Building_RemoteDoor but has no CompPowerTrader, so it can never be commanded open.");
             }
 
             // A loaded door keeps the wasPowered it was saved with. Resampling it here would lose
             // a power drop that happened between the last refresh and the save, so the door
-            // would coast shut later than it does in the game that saved it - a desync in
-            // Multiplayer, where joiners load the host's save while the host keeps running.
+            // would coast shut later than without the save. In Multiplayer everyone loads the
+            // save when a player joins, also the host. On a standalone server players who stay
+            // in the game don't, and the door closing later for some would be a desync.
             if (!respawningAfterLoad)
             {
-                wasPowered = Powered;
+                wasPowered = DoorPowerOn;
             }
         }
 
@@ -58,12 +64,12 @@ namespace RemoteDoors
         {
             base.Tick();
 
-            if (power == null || !this.IsHashIntervalTick(RefreshInterval))
+            if (powerComp == null || !this.IsHashIntervalTick(RefreshInterval))
             {
                 return;
             }
 
-            bool powered = Powered;
+            bool powered = DoorPowerOn;
 
             if (powered)
             {
@@ -74,7 +80,7 @@ namespace RemoteDoors
                 holdOpenInt = false;
 
                 // Renew the close budget with more time than elapses before the next renewal,
-                // so the countdown never reaches zero and FreePassage stays true.
+                // so the countdown never reaches zero.
                 DoorOpen(RefreshInterval * 3);
             }
             else if (wasPowered)
@@ -90,12 +96,12 @@ namespace RemoteDoors
         public override string GetInspectString()
         {
             string baseString = base.GetInspectString();
-            if (power == null)
+            if (powerComp == null)
             {
                 return baseString;
             }
 
-            string status = Powered
+            string status = DoorPowerOn
                 ? "RemoteDoors_HeldOpenPowered".Translate()
                 : "RemoteDoors_UnpoweredManual".Translate();
 

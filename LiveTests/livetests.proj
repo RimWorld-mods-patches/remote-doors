@@ -1,0 +1,22 @@
+<Project>
+  <!--
+    Remote Doors' live tests: the harness version they build on, like gradle-wrapper.properties, and what this repo puts
+    into it. Build the downloads with
+
+      dotnet msbuild LiveTests/livetests.proj -t:Bundle
+
+    (see README.md). To update the harness, change the commit below, and copy livetests-wrapper.targets from the harness's
+    wrapper/ folder if it changed.
+  -->
+  <PropertyGroup>
+    <LiveTestsHarnessRepository>https://github.com/RimWorld-mods-patches/rimworld-livetests.git</LiveTestsHarnessRepository>
+    <LiveTestsHarnessVersion>0.1.0</LiveTestsHarnessVersion>
+    <LiveTestsHarnessCommit>1de6acf15283c92f527c23f13e2af6224d35d791</LiveTestsHarnessCommit>
+
+    <LiveTestsModules>multiplayer</LiveTestsModules>
+    <LiveTestsExecutable>remote-doors-livetests</LiveTestsExecutable>
+    <LiveTestsDownloadName>Remote-Doors-livetests</LiveTestsDownloadName>
+    <LiveTestsArtifacts>$(MSBuildThisFileDirectory)../artifacts/livetests</LiveTestsArtifacts>
+  </PropertyGroup>
+  <Import Project="livetests-wrapper.targets" />
+</Project>
