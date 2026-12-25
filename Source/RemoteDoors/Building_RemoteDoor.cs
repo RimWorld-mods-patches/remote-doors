@@ -20,17 +20,22 @@ namespace RemoteDoors
         /// <summary>Ticks between renewals of the hold while powered.</summary>
         private const int RefreshInterval = 15;
 
-        private CompPowerTrader power;
         private bool wasPowered;
 
-        private bool Powered => power != null && power.PowerOn;
+        /// <summary>
+        /// Whether the door counts as a free way through: escaping prisoners look for one, an animal
+        /// pen with one isn't enclosed, and routes add no time to open it. Vanilla says no for a door
+        /// that would close within about 110 ticks, which is always so here, as the hold is renewed
+        /// for less than that. While there is power the door doesn't close, like one on hold-open.
+        /// Building_Door.Tick clears the reachability cache when this changes, also when power goes.
+        /// </summary>
+        public override bool FreePassage => (Open && DoorPowerOn) || base.FreePassage;
 
         public override void SpawnSetup(Map map, bool respawningAfterLoad)
         {
             base.SpawnSetup(map, respawningAfterLoad);
 
-            power = this.TryGetComp<CompPowerTrader>();
-            if (power == null)
+            if (powerComp == null)
             {
                 Log.Error($"[RemoteDoors] {def.defName} uses Building_RemoteDoor but has no CompPowerTrader, so it can never be commanded open.");
             }
@@ -42,7 +47,7 @@ namespace RemoteDoors
             // in the game don't, and the door closing later for some would be a desync.
             if (!respawningAfterLoad)
             {
-                wasPowered = Powered;
+                wasPowered = DoorPowerOn;
             }
         }
 
@@ -59,12 +64,12 @@ namespace RemoteDoors
         {
             base.Tick();
 
-            if (power == null || !this.IsHashIntervalTick(RefreshInterval))
+            if (powerComp == null || !this.IsHashIntervalTick(RefreshInterval))
             {
                 return;
             }
 
-            bool powered = Powered;
+            bool powered = DoorPowerOn;
 
             if (powered)
             {
@@ -75,8 +80,7 @@ namespace RemoteDoors
                 holdOpenInt = false;
 
                 // Renew the close budget with more time than elapses before the next renewal,
-                // so the countdown never reaches zero. FreePassage stays false all the same: vanilla
-                // counts a door that would close within about 110 ticks as closing soon.
+                // so the countdown never reaches zero.
                 DoorOpen(RefreshInterval * 3);
             }
             else if (wasPowered)
@@ -92,12 +96,12 @@ namespace RemoteDoors
         public override string GetInspectString()
         {
             string baseString = base.GetInspectString();
-            if (power == null)
+            if (powerComp == null)
             {
                 return baseString;
             }
 
-            string status = Powered
+            string status = DoorPowerOn
                 ? "RemoteDoors_HeldOpenPowered".Translate()
                 : "RemoteDoors_UnpoweredManual".Translate();
 
