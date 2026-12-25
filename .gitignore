@@ -6,3 +6,4 @@ obj/
 *.user
 .DS_Store
 .runtime/
+artifacts/

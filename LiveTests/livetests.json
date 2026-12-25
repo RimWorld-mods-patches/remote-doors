@@ -1,0 +1,11 @@
+{
+  "name": "Remote Doors",
+  "issues": "RimWorld-mods-patches/remote-doors",
+  "mods": [
+    { "packageId": "romangr.remotedoors", "name": "Remote Doors", "source": "self" },
+    {
+      "packageId": "rwmt.multiplayer", "name": "Multiplayer", "embed": true,
+      "release": "RimWorld-mods-patches/Multiplayer@integration-latest", "asset": "Multiplayer-mod-*.zip"
+    }
+  ]
+}
